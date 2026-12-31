@@ -2084,3 +2084,47 @@ describe("Close handshake (#389)", () => {
     expect(event.wasClean).toBe(true);
   });
 });
+
+describe("Replaced connections (in-memory)", () => {
+  it("keeps the newer connection when an older one with the same id closes", async () => {
+    const room = "replaced-connection";
+    async function connect(): Promise<WebSocket> {
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(
+        new Request(
+          `http://example.com/parties/close-handshake-in-memory/${room}?_pk=same-id`,
+          { headers: { Upgrade: "websocket" } }
+        ),
+        env,
+        ctx
+      );
+      const ws = response.webSocket!;
+      ws.accept();
+      return ws;
+    }
+
+    const older = await connect();
+    const newer = await connect();
+    const received: string[] = [];
+    newer.addEventListener("message", (e) => received.push(e.data as string));
+    older.close(1000, "stale");
+
+    const stub = env.CloseHandshakeInMemory.get(
+      env.CloseHandshakeInMemory.idFromName(room)
+    );
+    await vi.waitFor(async () => {
+      await runInDurableObject(stub, (server) => {
+        expect(server.lastClose?.code).toBe(1000);
+      });
+    });
+
+    await runInDurableObject(stub, (server) => {
+      expect(server.getConnection("same-id")).toBeDefined();
+      expect([...server.getConnections()]).toHaveLength(1);
+      expect([...server.getConnections("same-id")]).toHaveLength(1);
+      server.broadcast("after-close");
+    });
+    await vi.waitFor(() => expect(received).toContain("after-close"));
+    newer.close();
+  });
+});

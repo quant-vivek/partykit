@@ -369,7 +369,11 @@ export class InMemoryConnectionManager<TState> implements ConnectionManager {
     });
 
     const removeConnection = () => {
-      this.#connections.delete(connection.id);
+      // A newer connection may have been accepted with the same id (e.g. a
+      // client reconnecting before its old socket was closed). Leave it be.
+      if (this.#connections.get(connection.id) === connection) {
+        this.#connections.delete(connection.id);
+      }
       connection.removeEventListener("close", removeConnection);
       connection.removeEventListener("error", removeConnection);
     };
